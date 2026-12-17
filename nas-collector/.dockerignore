@@ -1,0 +1,6 @@
+config.json
+logs/
+bin/
+__pycache__/
+*.code-workspace
+README.md
