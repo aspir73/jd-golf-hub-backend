@@ -11,6 +11,7 @@ Synology DS-214는 Docker/systemd가 없어서, 이 스크립트 자체를 "부�
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -24,7 +25,8 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = SCRIPT_DIR / "config.json"
 LOG_PATH = SCRIPT_DIR / "logs" / "run_live_relay_stack.log"
-CLOUDFLARED_BIN = SCRIPT_DIR / "bin" / "cloudflared"
+# Docker 이미지에서는 CLOUDFLARED_BIN 환경변수로 /usr/local/bin/cloudflared 를 가리킨다.
+CLOUDFLARED_BIN = Path(os.environ.get("CLOUDFLARED_BIN") or SCRIPT_DIR / "bin" / "cloudflared")
 
 TUNNEL_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 # Cloudflare가 기본 Python-urllib User-Agent를 봇으로 차단한다(error code 1010) - price_collector.py의

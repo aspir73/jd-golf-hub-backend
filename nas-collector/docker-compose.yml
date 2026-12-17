@@ -1,0 +1,23 @@
+services:
+  # 카카오골프예약 실시간 중계(live_relay.py) + cloudflared Quick Tunnel + Worker에 터널 URL 등록
+  relay:
+    build: .
+    image: jd-golf-nas:latest
+    container_name: jd-golf-relay
+    command: ["python", "-I", "run_live_relay_stack.py"]
+    restart: unless-stopped
+    volumes:
+      - ./config.json:/app/config.json:ro
+      - ./logs:/app/logs
+    # 포트 공개 불필요: 터널이 밖으로 나가는 연결만 만든다.
+
+  # 가격 수집(매일 01:00) + 대영베이스 티타임 수집(15분 간격)
+  collector:
+    build: .
+    image: jd-golf-nas:latest
+    container_name: jd-golf-collector
+    command: ["python", "-I", "run_collectors.py"]
+    restart: unless-stopped
+    volumes:
+      - ./config.json:/app/config.json:ro
+      - ./logs:/app/logs

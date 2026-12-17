@@ -105,3 +105,33 @@ python3 price_collector.py
 - 상시 실행: `python -I basecc_collector.py --loop` (`basecc_interval_minutes` 간격)
 - config.json: `ingest_secret`(price_collector와 같은 값) 필수. `basecc_lookahead_days`(기본 14), `basecc_interval_minutes`(기본 15), `basecc_delay_seconds`(기본 1.5)
 - 사이트 부담을 줄이려고 날짜 사이에 지연을 두고 조회 범위를 제한한다. 간격을 너무 짧게 줄이지 말 것.
+
+
+## Docker 배포 (Synology DS225+, Container Manager) — 권장
+
+DS225+(x86_64)에서는 위의 작업 스케줄러/수동 cloudflared 방식 대신 컨테이너로 구동한다. 이미지 하나에서
+서비스 두 개를 띄운다(`docker-compose.yml`).
+
+- `relay`: `run_live_relay_stack.py` (live_relay + cloudflared Quick Tunnel + Worker에 터널 URL 자동 등록)
+- `collector`: `run_collectors.py` (가격 수집 매일 01:00 KST, 대영베이스 15분 간격)
+
+cloudflared 바이너리는 이미지 빌드 때 받으므로 `bin/cloudflared`를 따로 둘 필요가 없다.
+
+1. File Station으로 `nas-collector/` 전체를 `/volume1/docker/golf-nas/` 같은 곳에 올린다.
+2. 같은 폴더에 `config.json`을 만든다(구 NAS 것을 복사하거나 `config.example.json` 기반). `logs/`는 자동 생성된다.
+3. SSH로 접속해 빌드·기동:
+   ```bash
+   cd /volume1/docker/golf-nas
+   sudo docker compose up -d --build     # DSM 7.2 Container Manager는 `docker compose` 지원
+   sudo docker compose logs -f
+   ```
+   (GUI: Container Manager > 프로젝트 > 생성 > 위 폴더 선택)
+4. 확인
+   - `relay` 로그에 `터널 URL 등록 성공`, 백엔드 `GET /api/kakaogolf/status`가 정상
+   - 즉시 가격 수집 테스트: `sudo docker compose exec collector python -I price_collector.py`
+   - 대영베이스 dry-run: `sudo docker compose exec collector python -I basecc_collector.py --dry-run`
+5. 전환: 구 NAS(DS214play)의 작업 스케줄러 3개를 끄고, **구 NAS의 relay를 먼저 중지**한 뒤 새 relay를 올린다
+   (두 곳이 동시에 터널 URL을 등록하면 마지막 등록이 이긴다).
+
+참고: 가격 수집 시각은 환경변수 `PRICE_RUN_AT`(기본 `01:00`)로, 시간대는 `TZ`(기본 `Asia/Seoul`)로 바꾼다.
+코드/설정 수정 후에는 `docker compose up -d --build`. `config.json` 값만 바꿀 땐 `docker compose restart`.
