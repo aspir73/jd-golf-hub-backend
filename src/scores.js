@@ -102,6 +102,8 @@ function normalizeProShot(s) {
     dist: proNum(s.dist, 400),
     distSet: !!s.distSet, // 기본 거리(티샷 210m·페어웨이 180m)를 그대로 둔 게 아니라 직접 고른 거리인지
     cause: PRO_CAUSES.includes(s.cause) ? s.cause : null,
+    clubOk: !!s.clubOk, // 클럽을 확인(또는 그대로 유지)한 샷
+    fillDone: !!s.fillDone, // 라운드 후 "빠진 정보 채우기"에서 확인(또는 건너뜀)한 샷
     from: PRO_LIES.includes(s.from) ? s.from : null,
     lie: PRO_LIES.includes(s.lie) ? s.lie : null,
   };

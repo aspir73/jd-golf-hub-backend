@@ -10,7 +10,25 @@ const DEFAULT_SETTINGS = {
   homeLat: null,
   homeLon: null,
   preferredTimeSlots: ['morning'],
+  // 프로 모드 클럽별 평균 거리: { dist: { DR: 220, ... }, off: ['W58'](안 쓰는 클럽), auto: true(라운드 기록으로 자동 보정) }. null이면 앱 기본값.
+  clubBag: null,
 };
+
+const BAG_CLUBS = ['DR', 'W3', 'U3', 'I4', 'I5', 'I6', 'I7', 'I8', 'I9', 'P', 'W52', 'W56', 'W58'];
+
+function normalizeClubBag(b) {
+  if (!b || typeof b !== 'object') return null;
+  const dist = {};
+  for (const c of BAG_CLUBS) {
+    const n = Number(b.dist?.[c]);
+    if (Number.isFinite(n) && n >= 10 && n <= 400) dist[c] = Math.round(n);
+  }
+  return {
+    dist,
+    off: Array.isArray(b.off) ? b.off.filter((c) => BAG_CLUBS.includes(c)) : [],
+    auto: !!b.auto,
+  };
+}
 
 export async function getSettings(env) {
   const raw = await env.GOLF_KV.get(SETTINGS_KEY, 'json');
@@ -35,6 +53,7 @@ export async function updateSettings(env, input) {
       ? input.preferredTimeSlots.filter((s) => TIME_SLOTS.includes(s))
       : current.preferredTimeSlots,
   };
+  next.clubBag = input.clubBag !== undefined ? normalizeClubBag(input.clubBag) : (current.clubBag ?? null);
   if (!next.preferredTimeSlots.length) next.preferredTimeSlots = current.preferredTimeSlots;
   await env.GOLF_KV.put(SETTINGS_KEY, JSON.stringify(next));
   return next;
