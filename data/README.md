@@ -47,3 +47,10 @@
 - gc_* D1 테이블: CSV 수정 후 `python scripts/build_golf_course_db_sql.py --apply` → D1과 비교해 바뀐 행만 반영(golf_course_db_diff.sql). `--apply` 없이 돌리면 바뀐 행 수만 확인. 전체 재적재(`--full`, 행 쓰기 16만 건 이상)는 테이블을 새로 만들 때만(migrations/0004·0005 참고)
 - src/data/kgaCourseRatings.json: `python scripts/build_kga_ratings.py`가 kga_course_ratings.csv에서 생성
 - src/data/golfCourseDB.json: 문체부 등록 현황(mcst_registrations.csv와 같은 원본)
+
+## 홀 좌표 (gc_holes.tee_lat/tee_lon/green_lat/green_lon)
+- 스코어 입력(프로 모드)의 GPS 거리 재기용. 출처: OpenStreetMap contributors (ODbL) - 앱 정보 화면 등에 출처 표기 필요.
+- `python -I scripts/build_hole_geo_sql.py <OSM 캐시 폴더>` → `data/gc_hole_geo_seed.sql`(UPDATE만, 약 4천 건)과 클럽별 집계 `gc_hole_geo_report.csv`.
+- 컬럼은 `migrations/0009_gc_holes_geo.sql`로 추가, 데이터는 `wrangler d1 execute PRICE_DB --remote --file=data/gc_hole_geo_seed.sql`.
+- 보수적 매칭: 클럽명·코스명이 맞고, 홀 라인 끝 60m 안에 그린이 있고, OSM par = DB par, 홀 길이가 DB 티 거리와 ±25% 이내인 홀만 적재.
+  2026-12 기준 DB 10,421홀 중 4,137홀(약 40%)이 채워진다. 나머지는 값이 NULL이라 앱이 기능을 자동으로 숨긴다(칩으로 직접 선택).

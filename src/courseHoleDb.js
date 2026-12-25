@@ -148,6 +148,10 @@ export async function getCourseHoleDbByClubId(env, clubId) {
         baseTee: h.base_tee ? h.base_tee.replace(/\(.*\)/, '').trim() : null,
         baseM: h.base_tee_length_m,
         lengths,
+        // 티·그린 좌표(OSM 기반, 없으면 null) - 프론트의 GPS 거리 측정용
+        geo: h.green_lat != null && h.green_lon != null
+          ? { tee: h.tee_lat != null ? { lat: h.tee_lat, lon: h.tee_lon } : null, green: { lat: h.green_lat, lon: h.green_lon } }
+          : null,
       };
     });
     const note = noteFor(co.course_name);
@@ -238,6 +242,7 @@ export function enrichWithHoleDb(info, dbInfo) {
           baseM: h.baseM ?? d.baseM,
           stdM: h.stdM || d.stdM,
           lengths: h.lengths || d.lengths,
+          geo: d.geo ?? null,
         };
       }),
     };
