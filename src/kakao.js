@@ -71,6 +71,22 @@ export async function findGolfPlace(env, courseName) {
   return firstAny;
 }
 
+/** 주소 → 좌표(카카오 주소 검색). 지번·도로명 모두 받는다. 주소 검색에 안 걸리면 같은 문자열로 장소 검색을 한 번 더. */
+export async function geocodeAddress(env, address) {
+  const q = (address || '').trim();
+  if (!q) return null;
+  try {
+    const data = await kakaoFetch(env, '/search/address.json', { query: q, size: 1 });
+    const d = data.documents?.[0];
+    if (d && d.y && d.x) return { lat: Number(d.y), lon: Number(d.x) };
+  } catch { /* 장소 검색으로 */ }
+  try {
+    const places = await searchKeyword(env, q);
+    if (places[0]?.lat != null) return { lat: places[0].lat, lon: places[0].lon };
+  } catch { /* 없음 */ }
+  return null;
+}
+
 export async function resolveCourseTravelInfo(env, courseName, homeLat, homeLon) {
   if (!courseName || homeLat == null || homeLon == null) return null;
   try {
