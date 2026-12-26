@@ -46,3 +46,29 @@
 | `jd3d-ov-<id>` | 티·벙커·연못 보정값 |
 | `jd3d-last-<id>` | 지난 라운드 경로(겹쳐 보기) |
 | `jd-vworld-key` | 서버에서 받은 브이월드 키(golf.lifedeck.dev에서만 받을 수 있음) |
+
+## 즐겨찾기 골프장 3D 데이터 (migrations/0012)
+
+`scripts/build_round3d_sql.py`로 만든다. 기준은 전국 코스DB에 이미 검증·적재된 홀별 티/그린 좌표(`data/gc_hole_geo_seed.sql`)다.
+
+- 중심선: 그 티 좌표와 끝점이 맞는 OSM `golf=hole` 라인 전체(35m 간격으로 고도 샘플, Mapzen Terrain Tiles).
+- 그린: 그 그린 좌표의 OSM `golf=green` 폴리곤 → 동서·남북 반지름(면적 보존).
+- 벙커·연못: OSM `golf=bunker`/`natural=sand`, `golf=water_hazard`/`natural=water` → 가장 가까운 홀의 기본 보정값(`c3d_override` owner=base, 큰 연못은 원 여러 개). 사용자가 고친 값(owner=me)이 우선.
+- 티: OSM 라인은 대개 백티에서 시작해서, 화이트 거리보다 12% 넘게 길면 기본 티(owner=base)를 화이트 거리 지점으로 둔다.
+- 9홀 모두 좌표가 있는 코스만, 그런 코스가 2개 이상인 골프장만 넣는다.
+
+| 골프장 | id | 3D 코스 |
+|---|---|---|
+| 코리아컨트리클럽 | gc0071 | Lake · Challenge · Creek |
+| 세현CC | gc0081 | Valley · Lake |
+| 베어크리크(포천) | gc0153 | 크리크 OUT · 크리크 IN (베어 코스는 OSM 좌표 없음) |
+| 마이다스레이크 이천 | gc0135 | 마이다스 · 올림푸스 · 타이탄 |
+| 블루원용인CC | gc0070 | 동 · 서 · 중 |
+| 라비에벨CC | gc0011 | DUNES OUT/IN · OLD OUT/IN |
+| 레이크사이드CC | gc0065 | 서 · 동 · 남 (OUT/IN) |
+
+라운드 시작 화면은 골프장 이름이 3D 코스 이름·별칭으로 **시작**할 때만 연결한다(뉴코리아CC ≠ 코리아CC, 춘천 베어크릭 ≠ 포천).
+나머지 즐겨찾기 20곳은 OSM에 홀 라인이 없거나 일부만 있어서 아직 넣지 못했다(서원힐스 서 8/9, 힐드로사이 8/9 등).
+
+다시 만들기: `python -I scripts/build_round3d_sql.py <캐시폴더> migrations/0012_round3d_seed_favorites.sql` →
+`wrangler d1 execute PRICE_DB --remote --file=migrations/0012_round3d_seed_favorites.sql` (약 300행 쓰기, 여러 번 실행해도 같은 결과)

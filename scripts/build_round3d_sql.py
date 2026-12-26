@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""3D 라운드용 코스 데이터(c3d_course / c3d_hole / c3d_override base)를 만드는 SQL 생성기.
+
+사용: python -I scripts/build_round3d_sql.py <캐시폴더> <출력.sql> GC0071 GC0081 ...
+  - 홀 위치의 기준은 전국 코스DB에 이미 검증·적재된 티/그린 좌표(data/gc_hole_geo_seed.sql)다.
+    그 좌표와 끝점이 맞는 OSM 홀 라인(golf=hole)에서 중심선 전체를, 그린 폴리곤(golf=green)에서 그린 크기를 가져온다.
+  - 벙커(golf=bunker, natural=sand)·연못(golf=water_hazard, lateral_water_hazard, natural=water)은 가장 가까운 홀의
+    기본 보정값(owner=base)으로 넣는다. 사용자가 3D 화면에서 고치면 그 값(owner=me)이 우선한다.
+  - 고도는 Mapzen Terrain Tiles(AWS 공개 데이터, terrarium z15)에서 읽는다.
+  - 9홀 코스 중 9홀 모두 좌표가 있는 코스만 넣는다(3D 라운드는 코스×9홀 단위로 계산).
+  - OSM 홀 라인이 화이트 거리보다 12% 넘게 길면(백티 시작) 기본 티(owner=base)를 화이트 거리 지점으로 둔다.
+캐시폴더에 Overpass 응답·고도 타일을 저장하므로 다시 실행하면 같은 결과가 나온다.
+데이터 출처: © OpenStreetMap contributors (ODbL), Mapzen Terrain Tiles.
+"""
+import csv, io, json, math, os, re, sys, time, urllib.parse, urllib.request, collections
+from PIL import Image
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, 'data')
+UA = {'User-Agent': 'jd-golf-hub-round3d-build'}
+
+# 라운드 시작 화면의 골프장 이름이 이 별칭(공백·괄호 제거, 소문자)으로 "시작"하면 3D 코스로 연결된다.
+# 다른 골프장 이름의 앞부분이 되는 짧은 별칭(예: '베어크리크' → 춘천 베어크리크)은 넣지 않는다.
+CLUBS = {
+    'GC0071': ['코리아컨트리클럽', '코리아cc', '코리아골프', '코리아gc'],
+    'GC0081': ['세현cc', '세현컨트리', '세현골프', '세현'],
+    'GC0153': ['포천베어크릭', '포천베어크리크', '베어크리크포천', '베어크릭포천', '베어크리크골프클럽'],
+    'GC0135': ['마이다스이천', '마이다스레이크이천', '마이다스레이크', '이천마이다스'],
+    'GC0070': ['블루원용인', '용인블루원'],
+    'GC0011': ['라비에벨'],
+    'GC0065': ['레이크사이드'],
+}
+
+
+def hav(a, b, c, d):
+    r = math.pi / 180
+    x = math.sin((c - a) * r / 2) ** 2 + math.cos(a * r) * math.cos(c * r) * math.sin((d - b) * r / 2) ** 2
+    return 12742000 * math.asin(math.sqrt(x))
+
+
+def rd(name):
+    return list(csv.DictReader(open(os.path.join(DATA, name), encoding='utf-8-sig')))
+
+
+def clean_sub(raw, seq):  # src/courseHoleDb.js cleanSubCourseName과 같은 규칙
+    s = (raw or '').strip()
+    name = re.sub(r'\s+', ' ', re.sub(r'\([^)]*\)', '', s)).strip()
+    return name or f'코스{seq}'
+
+
+def fetch(url, data=None, timeout=200):
+    for i in range(4):
+        try:
+            req = urllib.request.Request(url, data, UA)
+            return urllib.request.urlopen(req, timeout=timeout).read()
+        except Exception as e:  # Overpass 혼잡(429/504) - 잠깐 쉬고 다시
+            print('  retry', i + 1, e)
+            time.sleep(15 * (i + 1))
+    raise RuntimeError('fetch failed: ' + url)
+
+
+def overpass(cache, cid, bb):
+    p = os.path.join(cache, f'osm_{cid}.json')
+    if not os.path.exists(p):
+        s, w, n, e = bb
+        b = f'({s:.5f},{w:.5f},{n:.5f},{e:.5f})'
+        q = (f'[out:json][timeout:120];(way["golf"="hole"]{b};way["golf"="green"]{b};way["golf"="bunker"]{b};way["natural"="sand"]{b};'
+             f'way["golf"="water_hazard"]{b};way["golf"="lateral_water_hazard"]{b};way["natural"="water"]{b};relation["natural"="water"]{b};);out geom tags;')
+        raw = fetch('https://overpass-api.de/api/interpreter', urllib.parse.urlencode({'data': q}).encode())
+        open(p, 'wb').write(raw)
+        time.sleep(5)
+    return json.load(open(p, encoding='utf-8'))['elements']
+
+
+class Elev:
+    Z = 15
+
+    def __init__(self, cache):
+        self.cache, self.tiles = cache, {}
+
+    def tile(self, x, y):
+        k = (x, y)
+        if k not in self.tiles:
+            p = os.path.join(self.cache, f'terr_{self.Z}_{x}_{y}.png')
+            if not os.path.exists(p):
+                open(p, 'wb').write(fetch(f'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{self.Z}/{x}/{y}.png'))
+            self.tiles[k] = Image.open(p).convert('RGB').load()
+        return self.tiles[k]
+
+    def px(self, X, Y):
+        x, y = int(X) // 256, int(Y) // 256
+        r, g, b = self.tile(x, y)[int(X) % 256, int(Y) % 256]
+        return r * 256 + g + b / 256 - 32768
+
+    def at(self, lon, lat):
+        n = 2 ** self.Z * 256
+        X = (lon + 180) / 360 * n - 0.5
+        lr = math.radians(lat)
+        Y = (1 - math.log(math.tan(lr) + 1 / math.cos(lr)) / math.pi) / 2 * n - 0.5
+        x0, y0 = math.floor(X), math.floor(Y)
+        fx, fy = X - x0, Y - y0
+        v = lambda i, j: self.px(x0 + i, y0 + j)
+        return (v(0, 0) * (1 - fx) + v(1, 0) * fx) * (1 - fy) + (v(0, 1) * (1 - fx) + v(1, 1) * fx) * fy
+
+
+def poly_of(el):
+    """way → [(lat, lon)], relation(natural=water) → outer 링들"""
+    if el['type'] == 'way':
+        g = el.get('geometry') or []
+        return [[(p['lat'], p['lon']) for p in g]] if len(g) >= 4 else []
+    out = []
+    for m in el.get('members', []):
+        g = m.get('geometry') or []
+        if m.get('role') == 'outer' and len(g) >= 4:
+            out.append([(p['lat'], p['lon']) for p in g])
+    return out
+
+
+def local(lat0, lon0):
+    kx, ky = 111320 * math.cos(math.radians(lat0)), 111000
+    return (lambda lat, lon: ((lon - lon0) * kx, (lat - lat0) * ky)), (lambda x, y: (lat0 + y / ky, lon0 + x / kx))
+
+
+def area_centroid(pts):
+    a = cx = cy = 0
+    for i in range(len(pts) - 1):
+        x0, y0 = pts[i]
+        x1, y1 = pts[i + 1]
+        c = x0 * y1 - x1 * y0
+        a += c
+        cx += (x0 + x1) * c
+        cy += (y0 + y1) * c
+    if abs(a) < 1e-6:
+        return 0, sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+    return abs(a) / 2, cx / (3 * a), cy / (3 * a)
+
+
+def inside(pts, x, y):
+    c = False
+    for i in range(len(pts) - 1):
+        (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            c = not c
+    return c
+
+
+def seg_dist(p, a, b):
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    L = dx * dx + dy * dy
+    t = 0 if L == 0 else max(0, min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L))
+    return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy)
+
+
+def densify(pts, step=35):
+    out = [pts[0]]
+    for i in range(1, len(pts)):
+        (x0, y0), (x1, y1) = pts[i - 1], pts[i]
+        n = max(1, round(math.hypot(x1 - x0, y1 - y0) / step))
+        out += [(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) for k in range(1, n + 1)]
+    return out
+
+
+def sq(s):
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def build_club(cid, aliases, cache, elev, clubs, courses, holes, geo):
+    club = clubs[cid]
+    subs = []
+    for co in sorted(courses[cid], key=lambda c: int(c['course_seq'])):
+        hs = sorted(holes[co['course_id']], key=lambda h: int(h['hole_no']))
+        if len(hs) != 9 or not all(h['hole_id'] in geo for h in hs):
+            print(f'  skip {co["course_name"]}: 좌표 {sum(h["hole_id"] in geo for h in hs)}/{len(hs)}')
+            continue
+        subs.append((clean_sub(co['course_name'], co['course_seq']), hs))
+    if len(subs) < 2:
+        print('  skip club: 18홀이 안 됨')
+        return None
+    pts = [g for _, hs in subs for h in hs for g in (geo[h['hole_id']][:2], geo[h['hole_id']][2:])]
+    lat0 = sum(p[0] for p in pts) / len(pts)
+    lon0 = sum(p[1] for p in pts) / len(pts)
+    pad = 0.004
+    els = overpass(cache, cid, (min(p[0] for p in pts) - pad, min(p[1] for p in pts) - pad, max(p[0] for p in pts) + pad, max(p[1] for p in pts) + pad))
+    toM, toLL = local(lat0, lon0)
+
+    hole_ways = [e for e in els if e['type'] == 'way' and e.get('tags', {}).get('golf') == 'hole' and len(e.get('geometry') or []) >= 2]
+    greens = []
+    for e in els:
+        if e.get('tags', {}).get('golf') == 'green':
+            for ring in poly_of(e):
+                m = [toM(*p) for p in ring]
+                a, cx, cy = area_centroid(m)
+                greens.append((m, a, cx, cy))
+    hz = []  # (kind, ring(m))
+    for e in els:
+        t = e.get('tags', {})
+        k = 'sand' if t.get('golf') == 'bunker' or t.get('natural') == 'sand' else 'water' if t.get('golf') in ('water_hazard', 'lateral_water_hazard') or t.get('natural') == 'water' else None
+        if k:
+            hz += [(k, [toM(*p) for p in ring]) for ring in poly_of(e)]
+
+    out_holes, stats = [], collections.Counter()
+    for si, (sname, hs) in enumerate(subs):
+        for h in hs:
+            tl, to, gl, go = geo[h['hole_id']]
+            T, G = toM(tl, to), toM(gl, go)
+            best = None
+            for w in hole_ways:
+                line = [toM(p['lat'], p['lon']) for p in w['geometry']]
+                for ln in (line, line[::-1]):
+                    d = math.hypot(ln[0][0] - T[0], ln[0][1] - T[1]) + math.hypot(ln[-1][0] - G[0], ln[-1][1] - G[1]) * 0.3
+                    if math.hypot(ln[0][0] - T[0], ln[0][1] - T[1]) < 8 and (best is None or d < best[0]):
+                        best = (d, ln)
+            if best:
+                line = best[1]
+                stats['osm_line'] += 1
+            else:  # OSM 라인을 못 찾으면 티→그린 직선(코스DB 좌표)
+                line = [T, G]
+                stats['straight'] += 1
+            # 그린: 코스DB 그린 좌표(폴리곤 중심) 근처 폴리곤
+            gp = None
+            for m, a, cx, cy in greens:
+                if inside(m, *G) or math.hypot(cx - G[0], cy - G[1]) < 12:
+                    if gp is None or math.hypot(cx - G[0], cy - G[1]) < math.hypot(gp[2] - G[0], gp[3] - G[1]):
+                        gp = (m, a, cx, cy)
+            if gp and 120 < gp[1] < 2500:
+                m, a, cx, cy = gp
+                hx = (max(p[0] for p in m) - min(p[0] for p in m)) / 2
+                hy = (max(p[1] for p in m) - min(p[1] for p in m)) / 2
+                s = math.sqrt(a / (math.pi * hx * hy)) if hx and hy else 1
+                gc, ga, gb = (cx, cy), max(7, min(30, hx * s)), max(7, min(30, hy * s))
+                stats['green_poly'] += 1
+            else:
+                gc, ga, gb = G, 14, 12
+                stats['green_default'] += 1
+            # 중심선 끝을 그린 중심에 맞추고 35m 간격으로 고도 샘플
+            if math.hypot(line[-1][0] - gc[0], line[-1][1] - gc[1]) > 3:
+                line = line[:-1] + [gc] if math.hypot(line[-1][0] - gc[0], line[-1][1] - gc[1]) < 40 else line + [gc]
+            dense = densify(line)
+            ll = []
+            for x, y in dense:
+                la, lo = toLL(x, y)
+                ll.append([round(lo, 6), round(la, 6), round(elev.at(lo, la))])
+            gla, glo = toLL(*gc)
+            card = h.get('white_tee_m') or h.get('base_tee_length_m')
+            # OSM 홀 라인은 대개 백티에서 시작한다. 화이트 거리보다 12% 넘게 길면 기본 티를 화이트 거리 지점으로 당긴다
+            tee = None
+            seg = [math.hypot(dense[i + 1][0] - dense[i][0], dense[i + 1][1] - dense[i][1]) for i in range(len(dense) - 1)]
+            if card and sum(seg) > float(card) * 1.12:
+                cut, i = sum(seg) - float(card), 0
+                while i < len(seg) - 1 and cut > seg[i]:
+                    cut -= seg[i]
+                    i += 1
+                u = cut / seg[i] if seg[i] else 0
+                tla, tlo = toLL(dense[i][0] + (dense[i + 1][0] - dense[i][0]) * u, dense[i][1] + (dense[i + 1][1] - dense[i][1]) * u)
+                tee = [round(tlo, 6), round(tla, 6)]
+                stats['tee_moved'] += 1
+            out_holes.append({
+                'idx': si * 9 + int(h['hole_no']) - 1, 'sub': sname, 'no': int(h['hole_no']), 'par': int(h['par'] or 4),
+                'card': int(float(card)) if card else None, 'line': ll, 'green': [round(glo, 6), round(gla, 6), round(ga, 1), round(gb, 1)],
+                'lineM': dense, 'hz': [], 'tee': tee,
+            })
+
+    # 벙커·연못 → 가장 가까운 홀(중심선 거리)의 기본 보정값. 큰 연못은 원 여러 개로 덮는다.
+    def nearest(p, lim):
+        best = None
+        for H in out_holes:
+            L = H['lineM']
+            d = min(seg_dist(p, L[i], L[i + 1]) for i in range(len(L) - 1))
+            if d <= lim and (best is None or d < best[0]):
+                best = (d, H)
+        return best
+
+    def frame(H):
+        (x0, y0), (x1, y1) = H['lineM'][0], H['lineM'][-1]
+        th = math.atan2(x1 - x0, y1 - y0)
+        return (math.cos(th), -math.sin(th)), (math.sin(th), math.cos(th))  # 가로(across), 세로(along)
+
+    def add(H, k, cx, cy, a, b, dist):
+        la, lo = toLL(cx, cy)
+        H['hz'].append((dist, {'k': k, 'lon': round(lo, 6), 'lat': round(la, 6), 'a': round(a, 1), 'b': round(b, 1)}))
+
+    for k, ring in hz:
+        a, cx, cy = area_centroid(ring)
+        if a < 15:
+            continue
+        r_eq = math.sqrt(a / math.pi)
+        if k == 'sand' and r_eq > 45:  # 골프장 밖 모래밭 등
+            continue
+        if k == 'sand' or r_eq <= 22:
+            nb = nearest((cx, cy), 70 if k == 'sand' else 90)
+            if not nb:
+                continue
+            H = nb[1]
+            ac, al = frame(H)
+            pa = [(p[0] - cx) * ac[0] + (p[1] - cy) * ac[1] for p in ring]
+            pb = [(p[0] - cx) * al[0] + (p[1] - cy) * al[1] for p in ring]
+            ha, hb = (max(pa) - min(pa)) / 2, (max(pb) - min(pb)) / 2
+            s = math.sqrt(a / (math.pi * ha * hb)) if ha and hb else 1
+            add(H, k, cx, cy, max(2.5, min(40, ha * s)), max(2.5, min(50, hb * s)), nb[0])
+            stats[k] += 1
+        else:
+            xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+            step = 22
+            gx = min(xs) + step / 2
+            while gx < max(xs):
+                gy = min(ys) + step / 2
+                while gy < max(ys):
+                    if inside(ring, gx, gy):
+                        nb = nearest((gx, gy), 90)
+                        if nb:
+                            add(nb[1], 'water', gx, gy, 14, 14, nb[0])
+                            stats['water_cell'] += 1
+                    gy += step
+                gx += step
+    for H in out_holes:
+        H['hz'] = [z for _, z in sorted(H['hz'], key=lambda t: t[0])[:40]]
+        for i, z in enumerate(H['hz']):
+            z['s'] = i * 7
+    print(f'  {cid} {club["official_name"]}: 코스 {[s for s, _ in subs]} 홀 {len(out_holes)} {dict(stats)}')
+    return {'id': cid.lower(), 'cid': cid, 'name': clean_sub(club['official_name'], 0), 'aliases': aliases,
+            'subs': [s for s, _ in subs], 'lat0': round(lat0, 5), 'holes': out_holes}
+
+
+def main():
+    cache, outp, ids = sys.argv[1], sys.argv[2], sys.argv[3:] or list(CLUBS)
+    os.makedirs(cache, exist_ok=True)
+    clubs = {r['club_id']: r for r in rd('golf_clubs.csv')}
+    courses, holes = collections.defaultdict(list), collections.defaultdict(list)
+    for c in rd('courses.csv'):
+        courses[c['club_id']].append(c)
+    for h in rd('holes.csv'):
+        holes[h['course_id']].append(h)
+    geo = {}
+    for m in re.finditer(r"tee_lat=([\d.]+), tee_lon=([\d.]+), green_lat=([\d.]+), green_lon=([\d.]+) WHERE hole_id='([^']+)'",
+                         open(os.path.join(DATA, 'gc_hole_geo_seed.sql'), encoding='utf-8').read()):
+        geo[m.group(5)] = tuple(float(m.group(i)) for i in range(1, 5))
+    elev = Elev(cache)
+    now = '2026-12-27T00:00:00Z'
+    base_at = '2026-01-01T00:00:00Z'  # 사용자가 고친 값(owner=me)이 항상 더 최신이 되도록 과거 시각
+    sql = ['-- 즐겨찾기 골프장 3D 라운드 데이터 - scripts/build_round3d_sql.py가 만든 파일(직접 고치지 말 것).',
+           '-- 홀 중심선·그린·벙커·연못 © OpenStreetMap contributors (ODbL), 고도 Mapzen Terrain Tiles, 파·거리 전국 코스DB.',
+           '-- line_json: 티→그린 중심선 [[경도, 위도, 해발 m], ...]  green_json: [중심 경도, 위도, 동서 반지름 m, 남북 반지름 m]',
+           '-- 기본 벙커·연못은 c3d_override(owner=base). 여러 번 실행해도 같은 결과.']
+    for cid in ids:
+        print(cid)
+        c = build_club(cid, CLUBS.get(cid, []), cache, elev, clubs, courses, holes, geo)
+        if not c:
+            continue
+        sql.append(f"INSERT OR REPLACE INTO c3d_course (id, name, club_id, aliases, sub_courses, version, source, license, lat0, updated_at) VALUES "
+                   f"({sq(c['id'])}, {sq(c['name'])}, {sq(cid)}, {sq(json.dumps(c['aliases'], ensure_ascii=False))}, {sq(json.dumps(c['subs'], ensure_ascii=False))}, 1, "
+                   f"{sq('OpenStreetMap, Mapzen Terrain Tiles, 전국 코스DB')}, 'ODbL', {c['lat0']}, {sq(now)});")
+        sql.append(f"DELETE FROM c3d_hole WHERE course_id = {sq(c['id'])};")
+        for H in c['holes']:
+            sql.append(f"INSERT INTO c3d_hole (course_id, idx, sub_course, hole_no, par, card_m, line_json, green_json, ob_tee_m) VALUES "
+                       f"({sq(c['id'])}, {H['idx']}, {sq(H['sub'])}, {H['no']}, {H['par']}, {H['card'] if H['card'] else 'NULL'}, "
+                       f"{sq(json.dumps(H['line'], separators=(',', ':')))}, {sq(json.dumps(H['green'], separators=(',', ':')))}, NULL);")
+        sql.append(f"DELETE FROM c3d_override WHERE course_id = {sq(c['id'])} AND owner = 'base';")
+        for H in c['holes']:
+            if H['hz'] or H['tee']:
+                sql.append(f"INSERT INTO c3d_override (course_id, idx, owner, tee_json, hazards_json, updated_at) VALUES "
+                           f"({sq(c['id'])}, {H['idx']}, 'base', {sq(json.dumps(H['tee']))}, {sq(json.dumps(H['hz'], separators=(',', ':')))}, {sq(base_at)});")
+    open(outp, 'w', encoding='utf-8', newline='\n').write('\n'.join(sql) + '\n')
+    print('wrote', outp, len(sql), 'lines')
+
+
+if __name__ == '__main__':
+    main()
