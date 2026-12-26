@@ -2,6 +2,7 @@ import { fetchWeather, fetchMidTermWeather, fetchWeekAheadWeather, fetchGolfWeat
 import { resolveCourseCoords } from './roundWeather.js';
 import { listScores, addScore, updateScore, deleteScore, bulkAddScores } from './scores.js';
 import { computeStats } from './stats.js';
+import { listCourses3d, getCourse3d, putOverrides, importBaseOverrides, upsertRound, putHole, finishRound, getRound, listRounds } from './round3d.js';
 import { getSettings, updateSettings } from './settings.js';
 import { listCourses, addCourse, updateCourse, deleteCourse, reorderCourses, bulkAddCourses, setCourseRecommend } from './courses.js';
 import { resolveWeekGreenFees } from './courseGreenFees.js';
@@ -158,6 +159,41 @@ export default {
         const ok = await deleteScore(env, scoreMatch[1]);
         if (!ok) return error('해당 기록을 찾을 수 없습니다', 404);
         return json({ deleted: true });
+      }
+
+      // ===== 3D 라운드(round3d.html) - src/round3d.js =====
+      if (pathname === '/api/course3d' && method === 'GET') {
+        return json({ courses: await listCourses3d(env) });
+      }
+      const c3d = pathname.match(/^\/api\/course3d\/([^/]+)(\/overrides|\/import)?$/);
+      if (c3d && !c3d[2] && method === 'GET') {
+        const data = await getCourse3d(env, c3d[1]);
+        return data ? json(data) : error('3D 코스 데이터가 없습니다', 404);
+      }
+      if (c3d && c3d[2] === '/overrides' && method === 'PUT') {
+        return json(await putOverrides(env, c3d[1], await request.json()));
+      }
+      if (c3d && c3d[2] === '/import' && method === 'POST') {
+        // 관리자용: 시제품 "지정한 좌표 복사" JSON을 기본 티·벙커로 등록 (NAS ingest와 같은 시크릿)
+        if (!env.PRICE_INGEST_SECRET || request.headers.get('X-Ingest-Secret') !== env.PRICE_INGEST_SECRET) return error('권한이 없습니다', 403);
+        return json(await importBaseOverrides(env, c3d[1], await request.json()));
+      }
+      if (pathname === '/api/round3d' && method === 'POST') {
+        return json(await upsertRound(env, await request.json()));
+      }
+      if (pathname === '/api/round3d' && method === 'GET') {
+        return json({ rounds: await listRounds(env, url.searchParams.get('kind')) });
+      }
+      const r3d = pathname.match(/^\/api\/round3d\/([^/]+)(?:\/holes\/(\d+)|(\/finish))?$/);
+      if (r3d && r3d[2] && method === 'PUT') {
+        return json(await putHole(env, r3d[1], r3d[2], await request.json()));
+      }
+      if (r3d && r3d[3] && method === 'POST') {
+        return json(await finishRound(env, r3d[1]));
+      }
+      if (r3d && !r3d[2] && !r3d[3] && method === 'GET') {
+        const data = await getRound(env, r3d[1]);
+        return data ? json(data) : error('라운드를 찾을 수 없습니다', 404);
       }
 
       // ===== 골프장 코스/홀 정보(직접 입력 - 스코어 탭 "홀별 상세 입력"에서 파 정보 채우는 데 사용) =====

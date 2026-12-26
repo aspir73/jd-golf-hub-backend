@@ -138,6 +138,12 @@ function normalizeCompanion(c) {
   };
 }
 
+function normalizeR3d(v) {
+  if (!v || typeof v !== 'object' || typeof v.courseId !== 'string' || !/^[a-z0-9-]{1,32}$/.test(v.courseId)) return null;
+  const sub = (n) => (Number.isInteger(Number(n)) && Number(n) >= 0 && Number(n) < 9 ? Number(n) : null);
+  return { courseId: v.courseId, out: sub(v.out), in: sub(v.in) };
+}
+
 function normalizeScore(input, existing = {}) {
   const now = new Date().toISOString();
   return {
@@ -170,6 +176,8 @@ function normalizeScore(input, existing = {}) {
     conditions: input.conditions ? normalizeConditions(input.conditions) : existing.conditions ?? null,
     // 라운드 시간대 날씨 스냅샷 - 서버가 완료 저장 때 채운다(captureRoundWeather). 클라이언트 입력으로는 바꾸지 않는다.
     weather: existing.weather ?? null,
+    // 3D 라운드(round3d.html)로 치는 기록이면 3D 코스 id와 전·후반 서브코스 번호 - 입력 화면의 "3D" 버튼과 3D 화면 연결용
+    r3d: input.r3d !== undefined ? normalizeR3d(input.r3d) : existing.r3d ?? null,
     createdAt: existing.createdAt || now,
     updatedAt: now,
   };
@@ -224,6 +232,23 @@ export async function updateScore(env, id, input) {
   await saveScores(env, scores);
   await syncRoundToDb(env, record).catch(() => {});
   return record;
+}
+
+/** 3D 라운드에서 끝낸(또는 취소한) 홀 하나를 기존 스코어 기록에 반영한다. patch가 null이면 그 홀 결과를 비운다.
+ * 같은 값을 여러 번 보내도 결과가 같다(재전송 안전). 홀 번호가 없거나 기록이 없으면 null. */
+export async function applyHoleResult(env, id, no, patch) {
+  const scores = await listScores(env);
+  const rec = scores.find((s) => s.id === id);
+  if (!rec || !Array.isArray(rec.holes) || !rec.holes.some((h) => h.no === no)) return null;
+  const empty = { score: null, putts: null, shots: null, penalty: 0, fairwayHit: null, greenHit: null, teeShot: null, missDir: null };
+  const holes = rec.holes.map((h) => (h.no !== no ? h : { ...h, ...(patch ? { ...empty, ...patch, at: h.at || patch.at || null } : empty) }));
+  const filled = holes.filter((h) => h.score != null);
+  const input = {
+    holes,
+    totalScore: filled.reduce((t, h) => t + h.score, 0),
+    putts: holes.reduce((t, h) => t + (h.putts || 0), 0),
+  };
+  return updateScore(env, id, input);
 }
 
 export async function deleteScore(env, id) {
