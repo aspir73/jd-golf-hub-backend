@@ -26,6 +26,7 @@ import { saveBaseccSnapshot, getBaseccRounds } from './teeSnapshots.js';
 import { getGolfGeo, buildGolfGeoChunk } from './golfGeo.js';
 import { buildRoundAnalysis, buildSeasonReport } from './roundReport.js';
 import { syncRoundToDb, backfillRoundsToDb } from './roundDb.js';
+import { vworldKeyFor } from './vworld.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -166,6 +167,18 @@ export default {
         return json({ courseInfoList: await listCourseInfo(env) });
       }
       // 골프장 보기 화면: 직접 입력 코스정보(own) + 전국 코스DB(db: 소개·티별 거리)
+      // 골프장 위성보기: 골프장 좌표(MY골프장 → 좌표 캐시 → 카카오 장소 검색 순)
+      if (pathname === '/api/course-info/coords' && method === 'GET') {
+        const courseName = url.searchParams.get('courseName');
+        if (!courseName) return error('courseName 쿼리 파라미터가 필요합니다');
+        return json({ coords: await resolveCourseCoords(env, courseName) });
+      }
+      // 브이월드 위성 타일용 인증키 - golf.lifedeck.dev에서 연 앱에만 준다(타일은 브라우저가 브이월드에서 직접 받음)
+      if (pathname === '/api/vworld/key' && method === 'GET') {
+        const key = vworldKeyFor(env, request);
+        if (!key) return error('위성보기는 https://golf.lifedeck.dev 에서 열어주세요', 403);
+        return json({ key });
+      }
       if (pathname === '/api/course-info/view' && method === 'GET') {
         const courseName = url.searchParams.get('courseName');
         if (!courseName) return error('courseName 쿼리 파라미터가 필요합니다');
