@@ -73,6 +73,9 @@
 | 태광CC | gc0061 | 동 · 북 · 남 · 서 (migrations/0017, 아래 참고) |
 | 렉스필드CC | gc0174 | Lake · Mountain · Valley (migrations/0018, 코스DB 좌표로 자동. 스코어카드 거리는 블루티뿐) |
 | 가평베네스트 | gc0190 | MAPLE · PINE · BIRCH (migrations/0019, OSM 한글 코스명 메이플·파인·버치를 이름 그대로 대응) |
+| 대영베이스CC | gc0464 | OUT · IN (migrations/0020, OSM 코스명 Out/In을 이름 그대로 대응) |
+| 대영힐스CC | gc0472 | 력 · 청 · 미 (migrations/0020, 코스DB 좌표로 자동. 력 7·8번 파가 뒤바뀐 코스DB 값을 바로잡음: 7번 파3, 8번 파4) |
+| 킹스데일GC | gc0484 | Lake · Hill (migrations/0020, OSM 1~18 = 파 순서로 Lake·Hill) |
 
 라운드 시작 화면은 골프장 이름이 3D 코스 이름·별칭으로 **시작**할 때만 연결한다(뉴코리아CC ≠ 코리아CC, 춘천 베어크릭 ≠ 포천).
 나머지 즐겨찾기 20곳은 OSM에 홀 라인이 없거나 일부만 있어서 아직 넣지 못했다(서원힐스 서 8/9, 힐드로사이 8/9 등).
