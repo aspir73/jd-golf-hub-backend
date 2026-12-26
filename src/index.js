@@ -3,6 +3,7 @@ import { resolveCourseCoords } from './roundWeather.js';
 import { listScores, addScore, updateScore, deleteScore, bulkAddScores } from './scores.js';
 import { computeStats } from './stats.js';
 import { listCourses3d, getCourse3d, putOverrides, importBaseOverrides, upsertRound, putHole, finishRound, getRound, listRounds } from './round3d.js';
+import { draftCourse3d, putDrawnHole, deleteDrawnHole, drawState } from './course3dDraw.js';
 import { getSettings, updateSettings } from './settings.js';
 import { listCourses, addCourse, updateCourse, deleteCourse, reorderCourses, bulkAddCourses, setCourseRecommend } from './courses.js';
 import { resolveWeekGreenFees } from './courseGreenFees.js';
@@ -165,6 +166,18 @@ export default {
       // ===== 3D 라운드(round3d.html) - src/round3d.js =====
       if (pathname === '/api/course3d' && method === 'GET') {
         return json({ courses: await listCourses3d(env) });
+      }
+      // 3D 홀 직접 그리기(위성보기 화면) - src/course3dDraw.js
+      if (pathname === '/api/course3d/draft' && method === 'POST') {
+        return json(await draftCourse3d(env, await request.json()));
+      }
+      const c3dHole = pathname.match(/^\/api\/course3d\/([^/]+)\/holes\/(\d{1,2})$/);
+      if (c3dHole && method === 'PUT') return json(await putDrawnHole(env, c3dHole[1], Number(c3dHole[2]), await request.json()));
+      if (c3dHole && method === 'DELETE') return json(await deleteDrawnHole(env, c3dHole[1], Number(c3dHole[2])));
+      const c3dDraw = pathname.match(/^\/api\/course3d\/([^/]+)\/draw$/);
+      if (c3dDraw && method === 'GET') {
+        const data = await drawState(env, c3dDraw[1]);
+        return data ? json(data) : error('3D 코스 데이터가 없습니다', 404);
       }
       const c3d = pathname.match(/^\/api\/course3d\/([^/]+)(\/overrides|\/import)?$/);
       if (c3d && !c3d[2] && method === 'GET') {
