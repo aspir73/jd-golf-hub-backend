@@ -66,9 +66,16 @@
 | 블루원용인CC | gc0070 | 동 · 서 · 중 |
 | 라비에벨CC | gc0011 | DUNES OUT/IN · OLD OUT/IN |
 | 레이크사이드CC | gc0065 | 서 · 동 · 남 (OUT/IN) |
+| 더 시에나 벨루토 | gc0180 | 벨라 · 루체 (migrations/0013, 아래 참고) |
 
 라운드 시작 화면은 골프장 이름이 3D 코스 이름·별칭으로 **시작**할 때만 연결한다(뉴코리아CC ≠ 코리아CC, 춘천 베어크릭 ≠ 포천).
 나머지 즐겨찾기 20곳은 OSM에 홀 라인이 없거나 일부만 있어서 아직 넣지 못했다(서원힐스 서 8/9, 힐드로사이 8/9 등).
 
 다시 만들기: `python -I scripts/build_round3d_sql.py <캐시폴더> migrations/0012_round3d_seed_favorites.sql` →
 `wrangler d1 execute PRICE_DB --remote --file=migrations/0012_round3d_seed_favorites.sql` (약 300행 쓰기, 여러 번 실행해도 같은 결과)
+
+### 더 시에나 벨루토 (migrations/0013)
+
+코스DB에 홀 좌표가 없던 곳이다. OSM 홀 라인 18개는 있지만 홀 번호·파 태그가 선과 어긋나 있어(예: '8번 파3' 선이 504m) 자동 연결이 안 됐다.
+그린→다음 티 이동 거리와 파·티별 거리로 18홀 배정을 전부 따져 보면 **OSM 10~18번 선 = 벨라 1~9번, OSM 1~9번 선 = 루체 1~9번**일 때만
+18홀이 모두 맞는다(이동 거리 합 1.8km, 다음 후보 2.0km, 두 코스 모두 클럽하우스 옆에서 시작·끝). 이 대응은 스크립트의 `MANUAL`에 있다.

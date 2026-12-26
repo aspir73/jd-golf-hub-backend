@@ -29,7 +29,38 @@ CLUBS = {
     'GC0070': ['블루원용인', '용인블루원'],
     'GC0011': ['라비에벨'],
     'GC0065': ['레이크사이드'],
+    'GC0180': ['더시에나벨루토', '시에나벨루토', '세라지오'],
 }
+
+# 코스DB에 홀 좌표가 없지만 OSM 홀 라인을 직접 대응시킨 골프장. {club_id: (bbox(남,서,북,동), {course_id: [OSM way id × 9(1~9번)]})}
+# GC0180 더 시에나 벨루토: OSM 홀 태그(ref·par)가 선과 어긋나 자동 연결이 안 됐다. 그린→다음 티 이동 거리와
+#   파·티별 거리로 모든 배정을 따져 보면 OSM 10~18번 선 = 벨라 1~9번, OSM 1~9번 선 = 루체 1~9번일 때만 18홀이 다 맞는다
+#   (이동 거리 합 1.8km, 다음 후보 2.0km. 두 코스 모두 클럽하우스 옆에서 시작·끝).
+MANUAL = {
+    'GC0180': ((37.314, 127.6365, 37.344, 127.6755), {
+        'GC0180-C01': [1582879047, 1582879048, 1582879049, 1582879050, 1582879051, 1582879052, 1582879053, 1582879054, 1582879055],
+        'GC0180-C02': [1582879038, 1582879039, 1582879040, 1582879041, 1582879042, 1582879043, 1582879044, 1582879045, 1582879046],
+    }),
+}
+
+
+def manual_geo(cid, cache, courses, holes, geo):
+    """MANUAL 대응표의 OSM 홀 라인에서 티(그린 반대쪽 끝)·그린(그린 폴리곤 쪽 끝) 좌표를 geo에 채운다."""
+    bb, ways = MANUAL[cid]
+    els = overpass(cache, cid, bb)
+    by_id = {e['id']: e for e in els if e['type'] == 'way'}
+    gcs = []
+    for e in els:
+        if e.get('tags', {}).get('golf') == 'green':
+            g = e.get('geometry') or []
+            if g:
+                gcs.append((sum(p['lat'] for p in g) / len(g), sum(p['lon'] for p in g) / len(g)))
+    gd = lambda p: min(hav(p['lat'], p['lon'], a, b) for a, b in gcs)
+    for co_id, ids in ways.items():
+        for h in sorted(holes[co_id], key=lambda x: int(x['hole_no'])):
+            g = by_id[ids[int(h['hole_no']) - 1]]['geometry']
+            tee, gr = (g[0], g[-1]) if gd(g[-1]) <= gd(g[0]) else (g[-1], g[0])
+            geo[h['hole_id']] = (tee['lat'], tee['lon'], gr['lat'], gr['lon'])
 
 
 def hav(a, b, c, d):
@@ -345,6 +376,8 @@ def main():
            '-- 기본 벙커·연못은 c3d_override(owner=base). 여러 번 실행해도 같은 결과.']
     for cid in ids:
         print(cid)
+        if cid in MANUAL:
+            manual_geo(cid, cache, courses, holes, geo)
         c = build_club(cid, CLUBS.get(cid, []), cache, elev, clubs, courses, holes, geo)
         if not c:
             continue
