@@ -43,8 +43,16 @@ function cleanHazards(list) {
 
 /** GET /api/course3d - 3D 데이터가 있는 골프장 목록(라운드 시작 화면의 "3D로 치기" 표시용). */
 export async function listCourses3d(env) {
-  const { results } = await env.PRICE_DB.prepare('SELECT id, name, club_id, aliases, sub_courses, version FROM c3d_course ORDER BY name').all();
-  return results.map((c) => ({ id: c.id, name: c.name, clubId: c.club_id, aliases: parseJson(c.aliases, []), subCourses: parseJson(c.sub_courses, []), version: c.version }));
+  const [{ results }, { results: counts }] = await env.PRICE_DB.batch([
+    env.PRICE_DB.prepare('SELECT id, name, club_id, aliases, sub_courses, version FROM c3d_course ORDER BY name'),
+    env.PRICE_DB.prepare('SELECT course_id, idx / 9 AS sub, COUNT(*) AS n FROM c3d_hole GROUP BY course_id, idx / 9'),
+  ]);
+  return results.map((c) => {
+    const subCourses = parseJson(c.sub_courses, []);
+    // 코스별 3D 홀 수(9면 완성) - 직접 그리는 중인 코스는 9보다 적다
+    const subHoles = subCourses.map((_, i) => counts.find((r) => r.course_id === c.id && r.sub === i)?.n || 0);
+    return { id: c.id, name: c.name, clubId: c.club_id, aliases: parseJson(c.aliases, []), subCourses, subHoles, version: c.version };
+  });
 }
 
 /** GET /api/course3d/:id - 홀 데이터 + 보정값(기본값 위에 내 값). */
